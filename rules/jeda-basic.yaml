@@ -1,0 +1,11 @@
+rules:
+  - id: jeda.python.eval-use
+    pattern: eval(...)
+    message: eval() can lead to code injection.
+    languages: [python]
+    severity: ERROR
+  - id: jeda.js.eval-use
+    pattern: eval(...)
+    message: eval() can lead to code injection.
+    languages: [javascript, typescript]
+    severity: ERROR

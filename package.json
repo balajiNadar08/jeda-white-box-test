@@ -1,0 +1,13 @@
+{
+  "name": "jeda-whitebox",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "scan": "node src/scan.js",
+    "start": "node src/server.js"
+  },
+  "dependencies": {
+    "express": "^5.3.0"
+  }
+}

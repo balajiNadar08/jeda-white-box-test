@@ -1,0 +1,416 @@
+import { execFile } from "node:child_process";
+import crypto from "node:crypto";
+import { makeFinding } from "./schema.js";
+
+const IMAGE = "jeda-scanner";
+
+function run(cmd, args, timeoutMs) {
+  return new Promise((resolve) => {
+    execFile(
+      cmd,
+      args,
+      { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 },
+      (err, stdout, stderr) => {
+        resolve({
+          code: err ? (err.code ?? 1) : 0,
+          killed: Boolean(err?.killed),
+          stdout,
+          stderr,
+        });
+      },
+    );
+  });
+}
+
+// Every tool runs in a throwaway container: no network, limited CPU/RAM, code read-only.
+export async function runInSandbox({
+  repoDir,
+  rulesDir,
+  outDir,
+  command,
+  timeoutMs = 300_000,
+}) {
+  const name = `jeda-${crypto.randomBytes(4).toString("hex")}`;
+  const args = [
+    "run",
+    "--rm",
+    "--name",
+    name,
+    "--network",
+    "none",
+    "--memory",
+    "1g",
+    "--cpus",
+    "1",
+    "--pids-limit",
+    "256",
+    "--cap-drop",
+    "ALL",
+    "--security-opt",
+    "no-new-privileges",
+    "--mount",
+    `type=bind,source=${repoDir},target=/src,readonly`,
+    "--mount",
+    `type=bind,source=${rulesDir},target=/rules,readonly`,
+    "--mount",
+    `type=bind,source=${outDir},target=/out`,
+    IMAGE,
+    ...command,
+  ];
+  const res = await run("docker", args, timeoutMs);
+  if (res.killed) await run("docker", ["rm", "-f", name], 30_000); // don't leave runaway containers
+  return res;
+}
+
+const relPath = (p) => {
+  let s = p.replace(/^file:\/\//, "");
+  try {
+    s = decodeURIComponent(s);
+  } catch {
+    /* keep raw */
+  }
+  return s.replace(/^\/?src\//, "");
+};
+
+const BANDIT_SEV = { HIGH: "high", MEDIUM: "medium", LOW: "low" };
+const SARIF_SEV = {
+  error: "high",
+  warning: "medium",
+  note: "low",
+  none: "info",
+};
+
+function parseBandit(raw) {
+  const data = JSON.parse(raw);
+  return (data.results ?? []).map((r) =>
+    makeFinding({
+      tool: "bandit",
+      ruleId: r.test_id,
+      severity: BANDIT_SEV[r.issue_severity] ?? "info",
+      confidence: String(r.issue_confidence ?? "medium").toLowerCase(),
+      title: r.test_name,
+      message: r.issue_text,
+      file: relPath(r.filename),
+      line: r.line_number,
+      cwe: r.issue_cwe?.id ? `CWE-${r.issue_cwe.id}` : null,
+    }),
+  );
+}
+
+// Metadata for JEDA's own rules (rules/jeda-basic.yaml). Add new rules here.
+const JEDA_RULES = {
+  "jeda.python.eval-use": {
+    sev: "high",
+    cwe: "CWE-95",
+    title: "Dynamic code execution via eval",
+  },
+  "jeda.js.eval-use": {
+    sev: "high",
+    cwe: "CWE-95",
+    title: "Dynamic code execution via eval",
+  },
+};
+
+// Opengrep prefixes rule IDs with the mounted folder name ("rules.jeda...."), so strip it.
+const jedaKey = (id) => {
+  const i = id.indexOf("jeda.");
+  return i >= 0 ? id.slice(i) : id;
+};
+
+function parseSarif(tool) {
+  return (raw) => {
+    const data = JSON.parse(raw);
+    const out = [];
+    for (const run of data.runs ?? []) {
+      // Some tools put the severity on the rule definition, not on each result.
+      const ruleLevels = new Map();
+      for (const rule of run.tool?.driver?.rules ?? []) {
+        ruleLevels.set(rule.id, rule.defaultConfiguration?.level);
+      }
+      for (const r of run.results ?? []) {
+        const loc = r.locations?.[0]?.physicalLocation;
+        const id = r.ruleId ?? "unknown";
+        const meta = JEDA_RULES[jedaKey(id)];
+        const level = r.level ?? ruleLevels.get(id);
+        out.push(
+          makeFinding({
+            tool,
+            ruleId: jedaKey(id),
+            severity: meta?.sev ?? SARIF_SEV[level] ?? "medium",
+            title: meta?.title ?? id.split(".").pop(),
+            message: r.message?.text ?? "",
+            file: relPath(loc?.artifactLocation?.uri ?? ""),
+            line: loc?.region?.startLine ?? 0,
+            cwe: meta?.cwe ?? null,
+          }),
+        );
+      }
+    }
+    return out;
+  };
+}
+
+const ESLINT_RULES = {
+  "security/detect-eval-with-expression": {
+    sev: "high",
+    cwe: "CWE-95",
+    title: "Dynamic code execution via eval",
+  },
+  "security/detect-child-process": {
+    sev: "medium",
+    cwe: "CWE-78",
+    title: "Child process execution",
+  },
+  "security/detect-non-literal-fs-filename": {
+    sev: "low",
+    conf: "low",
+    cwe: "CWE-22",
+    title: "File path from variable (path traversal risk)",
+  },
+  "security/detect-non-literal-require": {
+    sev: "medium",
+    cwe: "CWE-829",
+    title: "Dynamic require()",
+  },
+  "security/detect-unsafe-regex": {
+    sev: "medium",
+    cwe: "CWE-1333",
+    title: "Regex vulnerable to ReDoS",
+  },
+  "security/detect-non-literal-regexp": {
+    sev: "low",
+    cwe: "CWE-1333",
+    title: "RegExp built from variable",
+  },
+  "security/detect-possible-timing-attacks": {
+    sev: "low",
+    cwe: "CWE-208",
+    title: "Possible timing attack",
+  },
+  "security/detect-pseudoRandomBytes": {
+    sev: "medium",
+    cwe: "CWE-338",
+    title: "Weak random bytes",
+  },
+  "security/detect-new-buffer": {
+    sev: "low",
+    cwe: null,
+    title: "Deprecated new Buffer()",
+  },
+  "security/detect-buffer-noassert": {
+    sev: "low",
+    cwe: null,
+    title: "Buffer noAssert usage",
+  },
+  "security/detect-bidi-characters": {
+    sev: "high",
+    cwe: "CWE-94",
+    title: "Hidden bidirectional characters",
+  },
+  "security/detect-disable-mustache-escape": {
+    sev: "medium",
+    cwe: "CWE-79",
+    title: "Template escaping disabled",
+  },
+  "security/detect-no-csrf-before-method-override": {
+    sev: "medium",
+    cwe: "CWE-352",
+    title: "CSRF middleware order issue",
+  },
+};
+
+function parseEslint(raw) {
+  const files = JSON.parse(raw);
+  const findings = [];
+  const unparsed = [];
+  for (const file of files) {
+    for (const m of file.messages ?? []) {
+      if (!m.ruleId) {
+        if (m.fatal) unparsed.push(relPath(file.filePath)); // parse error: report it, don't hide it
+        continue;
+      }
+      const meta = ESLINT_RULES[m.ruleId] ?? {};
+      findings.push(
+        makeFinding({
+          tool: "eslint",
+          ruleId: m.ruleId,
+          severity: meta.sev ?? "low",
+          title: meta.title ?? m.ruleId,
+          message: m.message,
+          file: relPath(file.filePath),
+          line: m.line ?? 0,
+          cwe: meta.cwe ?? null,
+          confidence: meta.conf ?? "medium",
+        }),
+      );
+    }
+  }
+  const notes = unparsed.length
+    ? `${unparsed.length} file(s) could not be parsed, e.g. ${unparsed.slice(0, 3).join(", ")}`
+    : undefined;
+  return { findings, notes };
+}
+
+export const TOOLS = [
+  {
+    name: "bandit",
+    needs: ["python"],
+    command: [
+      "bandit",
+      "-r",
+      "/src",
+      "-f",
+      "json",
+      "-o",
+      "/out/bandit.json",
+      "-q",
+      "-x",
+      "/src/node_modules,/src/.git",
+    ],
+    outFile: "bandit.json",
+    parse: parseBandit,
+  },
+  {
+    name: "opengrep",
+    needs: ["python", "javascript", "typescript"],
+    command: [
+      "opengrep",
+      "scan",
+      "-f",
+      "/rules",
+      "--sarif-output=/out/opengrep.sarif",
+      "/src",
+    ],
+    outFile: "opengrep.sarif",
+    parse: parseSarif("opengrep"),
+  },
+  {
+    name: "eslint",
+    needs: ["javascript", "typescript"],
+    command: [
+      "env",
+      "ESLINT_USE_FLAT_CONFIG=false",
+      "/opt/eslint/node_modules/.bin/eslint",
+      "--no-eslintrc",
+      "-c",
+      "/opt/eslint/eslintrc.json",
+      "--resolve-plugins-relative-to",
+      "/opt/eslint",
+      "--no-inline-config",
+      "--ext",
+      ".js,.jsx,.mjs,.cjs,.ts,.tsx",
+      "--ignore-pattern",
+      "**/node_modules/**",
+      "--ignore-pattern",
+      "**/dist/**",
+      "--ignore-pattern",
+      "**/build/**",
+      "--ignore-pattern",
+      "**/*.min.js",
+      "--ignore-pattern",
+      "**/*.d.ts",
+      "-f",
+      "json",
+      "-o",
+      "/out/eslint.json",
+      ".",
+    ],
+    outFile: "eslint.json",
+    parse: parseEslint,
+  },
+];
+
+// ---------- SCA: OSV-Scanner ----------
+// Network is ON here on purpose (osv-scanner queries api.osv.dev).
+// The repo is mounted read-only and no repo code is executed.
+export async function runOsv({ repoDir, outDir, timeoutMs = 180_000 }) {
+  const name = `jeda-osv-${crypto.randomBytes(4).toString("hex")}`;
+  const args = [
+    "run",
+    "--rm",
+    "--name",
+    name,
+    "--memory",
+    "1g",
+    "--cpus",
+    "1",
+    "--pids-limit",
+    "256",
+    "--cap-drop",
+    "ALL",
+    "--security-opt",
+    "no-new-privileges",
+    "--mount",
+    `type=bind,source=${repoDir},target=/src,readonly`,
+    "--mount",
+    `type=bind,source=${outDir},target=/out`,
+    IMAGE,
+    "sh",
+    "-c",
+    "osv-scanner scan source -r --format json /src > /out/osv.json 2> /out/osv.err",
+  ];
+  const res = await run("docker", args, timeoutMs);
+  if (res.killed) await run("docker", ["rm", "-f", name], 30_000);
+  return res; // a non-zero exit code is normal when vulnerabilities are found
+}
+
+const scoreToSev = (n) =>
+  n >= 9
+    ? "critical"
+    : n >= 7
+      ? "high"
+      : n >= 4
+        ? "medium"
+        : n > 0
+          ? "low"
+          : null;
+
+export function parseOsv(raw) {
+  const data = JSON.parse(raw);
+  const sevMap = {
+    CRITICAL: "critical",
+    HIGH: "high",
+    MODERATE: "medium",
+    MEDIUM: "medium",
+    LOW: "low",
+  };
+  const out = [];
+  for (const res of data.results ?? []) {
+    const manifest = (res.source?.path ?? "").replace(/^\/src\//, "");
+    for (const p of res.packages ?? []) {
+      // osv-scanner groups IDs that describe the same vulnerability (e.g. GHSA + CVE)
+      const groupOf = new Map();
+      for (const g of p.groups ?? [])
+        for (const id of g.ids ?? []) groupOf.set(id, g);
+      const emitted = new Set();
+      for (const v of p.vulnerabilities ?? []) {
+        const g = groupOf.get(v.id);
+        if (g) {
+          if (emitted.has(g)) continue; // same vulnerability under another ID
+          emitted.add(g);
+        }
+        const sev =
+          scoreToSev(parseFloat(g?.max_severity)) ??
+          sevMap[String(v.database_specific?.severity ?? "").toUpperCase()] ??
+          "medium";
+        out.push(
+          makeFinding({
+            tool: "osv-scanner",
+            category: "dependency",
+            ruleId: v.id,
+            severity: sev,
+            confidence: "high", // exact version match against a known advisory
+            title: `${p.package.name}@${p.package.version}: ${v.summary ?? v.id}`,
+            message: v.summary ?? v.id,
+            file: manifest,
+            line: 1,
+            pkg: p.package.name,
+            version: p.package.version,
+            aliases: g?.aliases ?? v.aliases ?? [],
+          }),
+        );
+      }
+    }
+  }
+  return out;
+}
