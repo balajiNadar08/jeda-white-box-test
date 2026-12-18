@@ -1,0 +1,641 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>JEDA White-box</title>
+    <style>
+      :root {
+        --p: #6d28d9;
+        --p-dark: #4c1d95;
+        --p-mid: #8b5cf6;
+        --p-light: #ede9fe;
+        --p-faint: #f7f5ff;
+        --text: #1f1b2e;
+        --mute: #6b6880;
+        --line: #e4e0f0;
+        --bg: #fff;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          14px/1.5 system-ui,
+          Segoe UI,
+          Roboto,
+          sans-serif;
+      }
+      header {
+        display: flex;
+        gap: 14px;
+        align-items: center;
+        padding: 14px 24px;
+        border-bottom: 1px solid var(--line);
+        flex-wrap: wrap;
+      }
+      h1 {
+        font-size: 18px;
+        margin: 0;
+      }
+      h1 span {
+        color: var(--p);
+      }
+      .scan {
+        display: flex;
+        gap: 8px;
+        flex: 1;
+        min-width: 280px;
+      }
+      input[type="text"],
+      select {
+        background: #fff;
+        color: var(--text);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 8px 10px;
+        font: inherit;
+      }
+      input[type="text"] {
+        flex: 1;
+      }
+      input:focus,
+      select:focus {
+        outline: 2px solid var(--p-light);
+        border-color: var(--p-mid);
+      }
+      button {
+        background: var(--p);
+        color: #fff;
+        border: 0;
+        border-radius: 6px;
+        padding: 8px 18px;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:hover {
+        background: var(--p-dark);
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      main {
+        max-width: 1100px;
+        margin: 0 auto;
+        padding: 18px 24px 60px;
+      }
+      #prog {
+        color: var(--p);
+        min-height: 20px;
+      }
+      #err {
+        color: #b42318;
+        min-height: 20px;
+      }
+      .meta {
+        color: var(--mute);
+        margin: 6px 0 12px;
+      }
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 10px;
+        margin-bottom: 14px;
+      }
+      .card {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 10px 14px;
+        cursor: pointer;
+        background: #fff;
+        user-select: none;
+      }
+      .card b {
+        display: block;
+        font-size: 24px;
+        color: var(--p-dark);
+      }
+      .card span {
+        color: var(--mute);
+        text-transform: capitalize;
+      }
+      .card.off {
+        opacity: 0.4;
+      }
+      .tools {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-bottom: 6px;
+      }
+      .chip {
+        padding: 3px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--line);
+        font-size: 12px;
+        background: var(--p-faint);
+      }
+      .chip.bad {
+        border-color: #b42318;
+        color: #b42318;
+        background: #fff;
+      }
+      .chip.skip {
+        color: var(--mute);
+        background: #fff;
+      }
+      .note {
+        color: var(--mute);
+        font-size: 12px;
+        margin: 2px 0;
+      }
+      .tabs {
+        display: flex;
+        gap: 4px;
+        border-bottom: 1px solid var(--line);
+        margin-top: 16px;
+      }
+      .tab {
+        padding: 9px 16px;
+        cursor: pointer;
+        color: var(--mute);
+        border-bottom: 2px solid transparent;
+      }
+      .tab.on {
+        color: var(--p);
+        border-color: var(--p);
+        font-weight: 600;
+      }
+      .tab.dis {
+        opacity: 0.45;
+        cursor: default;
+      }
+      .controls {
+        display: flex;
+        gap: 14px;
+        align-items: center;
+        margin: 12px 0;
+      }
+      .controls input[type="text"] {
+        max-width: 340px;
+      }
+      details.f {
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        margin: 6px 0;
+        background: #fff;
+      }
+      details.f[open] {
+        border-color: var(--p-mid);
+      }
+      summary {
+        display: grid;
+        grid-template-columns: 82px minmax(160px, 300px) 1fr auto;
+        gap: 12px;
+        align-items: center;
+        padding: 8px 12px;
+        cursor: pointer;
+        list-style: none;
+      }
+      summary::-webkit-details-marker {
+        display: none;
+      }
+      summary:hover {
+        background: var(--p-faint);
+      }
+      .badge {
+        padding: 1px 8px;
+        border-radius: 5px;
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        text-align: center;
+        border: 1px solid var(--p);
+      }
+      .badge.critical {
+        background: var(--p-dark);
+        border-color: var(--p-dark);
+        color: #fff;
+      }
+      .badge.high {
+        background: var(--p);
+        color: #fff;
+      }
+      .badge.medium {
+        background: var(--p-mid);
+        border-color: var(--p-mid);
+        color: #fff;
+      }
+      .badge.low {
+        background: var(--p-light);
+        color: var(--p-dark);
+        border-color: var(--p-light);
+      }
+      .badge.info {
+        background: #fff;
+        color: var(--mute);
+        border-color: var(--line);
+      }
+      .loc {
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 12px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .ttl {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .tl {
+        color: var(--mute);
+        font-size: 12px;
+      }
+      .body {
+        padding: 2px 14px 12px;
+        border-top: 1px solid var(--line);
+      }
+      pre {
+        background: var(--p-faint);
+        border: 1px solid var(--line);
+        padding: 8px 10px;
+        border-radius: 6px;
+        overflow: auto;
+        margin: 8px 0;
+      }
+      a {
+        color: var(--p);
+      }
+      .empty {
+        color: var(--mute);
+        padding: 40px;
+        text-align: center;
+      }
+      @media (max-width: 760px) {
+        .cards {
+          grid-template-columns: repeat(2, 1fr);
+        }
+        summary {
+          grid-template-columns: 76px 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>JEDA <span>White-box</span></h1>
+      <div class="scan">
+        <input
+          type="text"
+          id="url"
+          placeholder="https://github.com/owner/repo"
+          value="https://github.com/juice-shop/juice-shop"
+        />
+        <button id="go">Scan</button>
+      </div>
+      <select id="history" title="Previous scans"></select>
+    </header>
+    <main>
+      <div id="prog"></div>
+      <div id="err"></div>
+      <div id="view">
+        <div class="empty">
+          Enter a public GitHub repository URL and press Scan.
+        </div>
+      </div>
+    </main>
+
+    <script>
+      const SEV = ["critical", "high", "medium", "low", "info"];
+      const $ = (s) => document.querySelector(s);
+      // Everything displayed comes from scanned repos (untrusted), so it is always escaped.
+      const esc = (s) =>
+        String(s ?? "").replace(
+          /[&<>"']/g,
+          (c) =>
+            ({
+              "&": "&amp;",
+              "<": "&lt;",
+              ">": "&gt;",
+              '"': "&quot;",
+              "'": "&#39;",
+            })[c],
+        );
+      const S = {
+        report: null,
+        tab: "code",
+        sev: new Set(SEV),
+        q: "",
+        hideTests: false,
+        timer: null,
+      };
+      const isDep = (f) =>
+        String(f.category || "").toLowerCase() === "dependency";
+
+      async function api(p, o) {
+        const r = await fetch("/api" + p, o);
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || r.statusText);
+        return j;
+      }
+      const prog = (t) => {
+        $("#prog").textContent = t;
+      };
+      const nameOf = (s) =>
+        (s.target || "").startsWith("https://github.com/")
+          ? s.target.slice(19)
+          : (s.target || "").split(/[\\/]/).pop() || "local";
+
+      /* ---------- history + loading ---------- */
+      async function loadHistory(selectId) {
+        const list = await api("/scans");
+        const done = list.filter((s) => s.status === "done" && s.summary);
+        $("#history").innerHTML = done
+          .map((s) => {
+            const total = Object.values(s.summary).reduce((a, b) => a + b, 0);
+            return `<option value="${esc(s.id)}">${esc(nameOf(s))} · ${total} findings · ${esc(s.id.slice(0, 16))}</option>`;
+          })
+          .join("");
+        const id = selectId || done[0]?.id;
+        if (id) {
+          $("#history").value = id;
+          await loadReport(id);
+        }
+      }
+      async function loadReport(id) {
+        S.report = await api("/scans/" + encodeURIComponent(id) + "/report");
+        S.sev = new Set(SEV);
+        S.q = "";
+        S.tab = "code";
+        draw();
+      }
+
+      /* ---------- starting + tracking a scan ---------- */
+      async function startScan() {
+        $("#err").textContent = "";
+        try {
+          const { id } = await api("/scans", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url: $("#url").value.trim() }),
+          });
+          track(id);
+        } catch (e) {
+          $("#err").textContent = e.message;
+        }
+      }
+      function track(id) {
+        $("#go").disabled = true;
+        clearInterval(S.timer);
+        const tick = async () => {
+          try {
+            const s = await api("/scans/" + encodeURIComponent(id));
+            const step =
+              s.steps && s.steps.length ? s.steps[s.steps.length - 1].step : "";
+            const secs = s.startedAt
+              ? Math.round((Date.now() - s.startedAt) / 1000)
+              : 0;
+            if (s.status === "queued")
+              prog("Queued, waiting for the scanner...");
+            else if (s.status === "running")
+              prog((step || "Starting") + "... " + secs + "s");
+            else {
+              clearInterval(S.timer);
+              $("#go").disabled = false;
+              prog("");
+              if (s.status === "done") await loadHistory(id);
+              else
+                $("#err").textContent =
+                  "Scan failed: " + (s.error || "unknown error");
+            }
+          } catch (e) {
+            clearInterval(S.timer);
+            $("#go").disabled = false;
+            prog("");
+            $("#err").textContent = e.message;
+          }
+        };
+        tick();
+        S.timer = setInterval(tick, 1500);
+      }
+
+      /* ---------- filtering ---------- */
+      function visible(f) {
+        if (!S.sev.has(f.severity)) return false;
+        if (S.hideTests && f.context === "test") return false;
+        if (S.q) {
+          const t = [
+            f.file,
+            f.ruleId,
+            f.title,
+            f.message,
+            f.pkg,
+            (f.aliases || []).join(" "),
+          ]
+            .join(" ")
+            .toLowerCase();
+          if (!t.includes(S.q)) return false;
+        }
+        return true;
+      }
+      const badge = (s) => `<span class="badge ${esc(s)}">${esc(s)}</span>`;
+
+      /* ---------- lists ---------- */
+      function codeList(r) {
+        const rows = r.findings.filter((f) => !isDep(f) && visible(f));
+        if (!rows.length)
+          return '<div class="empty">No code issues match the current filters.</div>';
+        const shown = rows.slice(0, 500);
+        const html = shown
+          .map((f) => {
+            const tools = (f.tools || [f.tool]).join(" + ");
+            const cwe = /^CWE-\d+$/.test(f.cwe || "")
+              ? ` · <a target="_blank" rel="noopener" href="https://cwe.mitre.org/data/definitions/${esc(f.cwe.slice(4))}.html">${esc(f.cwe)}</a>`
+              : "";
+            return `<details class="f"><summary>
+      ${badge(f.severity)}
+      <span class="loc" title="${esc(f.file)}:${esc(f.line)}">${esc(f.file)}:${esc(f.line)}</span>
+      <span class="ttl">${esc(f.title || f.ruleId)}</span>
+      <span class="tl">${esc(tools)}</span></summary>
+      <div class="body">
+        <p>${esc(f.message)}</p>
+        ${f.snippet ? `<pre>${esc(f.snippet)}</pre>` : ""}
+        <div class="tl">Rule: ${esc((f.ruleIds || [f.ruleId]).join(", "))}${cwe}
+          · Confidence: ${esc(f.confidence)}${f.context === "test" ? " · in a test file (severity lowered)" : ""}</div>
+      </div></details>`;
+          })
+          .join("");
+        return (
+          html +
+          (rows.length > shown.length
+            ? `<div class="note">Showing the first ${shown.length} of ${rows.length}. Use the filters to narrow.</div>`
+            : "")
+        );
+      }
+
+      function depList(r) {
+        const groups = new Map();
+        for (const f of r.findings.filter((f) => isDep(f) && visible(f))) {
+          const key = f.pkg
+            ? `${f.pkg}@${f.version}`
+            : String(f.title || "").split(":")[0];
+          if (!groups.has(key)) groups.set(key, { key, items: [] });
+          groups.get(key).items.push(f);
+        }
+        const arr = [...groups.values()]
+          .map((g) => ({
+            ...g,
+            worst: g.items.reduce(
+              (a, f) =>
+                SEV.indexOf(f.severity) < SEV.indexOf(a) ? f.severity : a,
+              "info",
+            ),
+          }))
+          .sort(
+            (a, b) =>
+              SEV.indexOf(a.worst) - SEV.indexOf(b.worst) ||
+              b.items.length - a.items.length,
+          );
+        if (!arr.length)
+          return '<div class="empty">No dependency findings match the current filters.</div>';
+        return arr
+          .map((g) => {
+            const files = [...new Set(g.items.map((f) => f.file))].join(", ");
+            const items = g.items
+              .map((f) => {
+                const id = /^[A-Za-z0-9-]+$/.test(f.ruleId || "")
+                  ? `<a target="_blank" rel="noopener" href="https://osv.dev/vulnerability/${esc(f.ruleId)}">${esc(f.ruleId)}</a>`
+                  : esc(f.ruleId);
+                const desc =
+                  String(f.title || "")
+                    .split(": ")
+                    .slice(1)
+                    .join(": ") || f.title;
+                return `<div style="margin:6px 0">${badge(f.severity)} ${id} · ${esc(desc)}</div>`;
+              })
+              .join("");
+            return `<details class="f"><summary>
+      ${badge(g.worst)}
+      <span class="loc">${esc(g.key)}</span>
+      <span class="ttl">${g.items.length} advisor${g.items.length === 1 ? "y" : "ies"}</span>
+      <span class="tl">${esc(files)}</span></summary>
+      <div class="body">${items}</div></details>`;
+          })
+          .join("");
+      }
+
+      /* ---------- page ---------- */
+      function toolChip(t) {
+        const cls =
+          t.status === "ok" ? "" : t.status === "skipped" ? "skip" : "bad";
+        const detail = t.status === "ok" ? `${t.count} findings` : t.status;
+        return `<span class="chip ${cls}">${esc(t.tool)}: ${esc(detail)}</span>`;
+      }
+      function toolNotes(r) {
+        return r.toolsRun
+          .map((t) => {
+            const msg = t.notes || t.reason || t.error;
+            return msg
+              ? `<div class="note"><b>${esc(t.tool)}:</b> ${esc(msg)}</div>`
+              : "";
+          })
+          .join("");
+      }
+
+      function draw() {
+        const r = S.report;
+        if (!r) {
+          $("#view").innerHTML =
+            '<div class="empty">Enter a public GitHub repository URL and press Scan.</div>';
+          return;
+        }
+        const langs =
+          Object.entries(r.languages || {})
+            .filter(([, v]) => v)
+            .map(([k, v]) => (typeof v === "number" ? `${k} (${v})` : k))
+            .join(", ") || "none detected";
+        const src = r.source?.url || r.source?.path || "";
+        const nCode = r.findings.filter((f) => !isDep(f)).length;
+        const nDep = r.findings.filter(isDep).length;
+
+        $("#view").innerHTML = `
+    <div class="meta"><b>${esc(src)}</b> · languages: ${esc(langs)} · scanned in ${Math.round((r.durationMs || 0) / 1000)}s</div>
+    <div class="cards">${SEV.map(
+      (s) =>
+        `<div class="card" data-sev="${s}"><b>${esc(r.summary[s] ?? 0)}</b><span>${s}</span></div>`,
+    ).join("")}</div>
+    <div class="tools">${r.toolsRun.map(toolChip).join("")}</div>
+    ${toolNotes(r)}
+    <div class="tabs">
+      <div class="tab" data-tab="code">Code issues (${nCode})</div>
+      <div class="tab" data-tab="deps">Dependencies (${nDep})</div>
+      <div class="tab dis" title="Coming soon">Secrets</div>
+    </div>
+    <div class="controls">
+      <input type="text" id="q" placeholder="Search file, rule or package">
+      <label><input type="checkbox" id="ht"> Hide test files</label>
+    </div>
+    <div id="list"></div>`;
+
+        document.querySelectorAll(".card").forEach(
+          (el) =>
+            (el.onclick = () => {
+              const s = el.dataset.sev;
+              if (S.sev.has(s)) S.sev.delete(s);
+              else S.sev.add(s);
+              drawList();
+            }),
+        );
+        document.querySelectorAll(".tab[data-tab]").forEach(
+          (el) =>
+            (el.onclick = () => {
+              S.tab = el.dataset.tab;
+              drawList();
+            }),
+        );
+        $("#q").oninput = (e) => {
+          S.q = e.target.value.trim().toLowerCase();
+          drawList();
+        };
+        $("#ht").onchange = (e) => {
+          S.hideTests = e.target.checked;
+          drawList();
+        };
+        drawList();
+      }
+
+      function drawList() {
+        const r = S.report;
+        if (!r) return;
+        document
+          .querySelectorAll(".card")
+          .forEach((el) =>
+            el.classList.toggle("off", !S.sev.has(el.dataset.sev)),
+          );
+        document
+          .querySelectorAll(".tab[data-tab]")
+          .forEach((el) => el.classList.toggle("on", el.dataset.tab === S.tab));
+        $("#list").innerHTML = S.tab === "deps" ? depList(r) : codeList(r);
+      }
+
+      /* ---------- wiring ---------- */
+      $("#go").onclick = startScan;
+      $("#url").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") startScan();
+      });
+      $("#history").onchange = (e) =>
+        loadReport(e.target.value).catch((err) => {
+          $("#err").textContent = err.message;
+        });
+      loadHistory().catch((e) => {
+        $("#err").textContent = "Could not reach the API: " + e.message;
+      });
+    </script>
+  </body>
+</html>
