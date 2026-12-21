@@ -13,6 +13,7 @@ import {
   summarize,
   SEVERITIES,
 } from "./schema.js";
+import { generateTests } from "./testgen.js";
 
 const execFileP = promisify(execFile);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -43,7 +44,12 @@ async function attachSnippets(findings, repoDir) {
 
 export async function runScan(
   target,
-  { scanId = makeScanId(), allowLocal = false, onProgress = () => {} } = {},
+  {
+    scanId = makeScanId(),
+    allowLocal = false,
+    tests: withTests = false,
+    onProgress = () => {},
+  } = {},
 ) {
   const isGithub = GITHUB_RE.test(target);
   if (!isGithub && !allowLocal)
@@ -161,6 +167,23 @@ export async function runScan(
       (a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity),
     );
 
+    // ---- AI test generation (Python only for now) ----
+    let tests = null;
+    if (withTests && languages.python) {
+      onProgress("Generating unit tests");
+      try {
+        tests = await generateTests({
+          repoDir,
+          rulesDir: path.join(ROOT, "rules"),
+          outDir,
+          findings,
+          onProgress,
+        });
+      } catch (e) {
+        tests = { status: "failed", reason: e.message };
+      }
+    }
+
     const report = {
       scanId,
       source,
@@ -169,6 +192,7 @@ export async function runScan(
       summary: summarize(findings),
       durationMs: Date.now() - startedAt,
       findings,
+      tests,
     };
     await fs.writeFile(
       path.join(outDir, "report.json"),
@@ -184,19 +208,23 @@ export async function runScan(
   }
 }
 
-// ---------------- CLI: node src/scan.js <github-url | local-folder> ----------------
+// ---------------- CLI: node src/scan.js <github-url | local-folder> [--no-tests] ----------------
 const isMain =
   process.argv[1] &&
   path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isMain) {
-  const target = process.argv[2];
+  const args = process.argv.slice(2);
+  const target = args.find((a) => !a.startsWith("--"));
   if (!target) {
-    console.error("Usage: node src/scan.js <github-url | local-folder>");
+    console.error(
+      "Usage: node src/scan.js <github-url | local-folder> [--tests]",
+    );
     process.exit(1);
   }
   runScan(target, {
     allowLocal: true,
+    tests: args.includes("--tests"),
     onProgress: (s) => console.log(s + " ..."),
   })
     .then((report) => {
@@ -214,6 +242,24 @@ if (isMain) {
         })),
       );
       console.log("Summary:", report.summary);
+      if (report.tests) {
+        console.log(
+          "\nGenerated tests:",
+          report.tests.status,
+          report.tests.reason ?? "",
+        );
+        if (report.tests.summary) console.log(report.tests.summary);
+        console.table(
+          (report.tests.functions ?? []).map((f) => ({
+            function: f.name,
+            file: f.file,
+            status: f.status,
+            tests: `${f.testsPassed}/${f.testsTotal}`,
+            tries: f.attempts,
+            cov: f.coverage ? f.coverage.percent + "%" : "-",
+          })),
+        );
+      }
       console.log(
         "Report:",
         path.join(ROOT, "out", report.scanId, "report.json"),
