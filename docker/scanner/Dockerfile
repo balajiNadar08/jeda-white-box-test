@@ -11,12 +11,14 @@ RUN mkdir -p /opt/og \
     && chmod -R a+rX /opt/og
 
 # Python SAST
-RUN pip install --no-cache-dir bandit
+RUN pip install --no-cache-dir bandit pytest coverage
 
 # JS/TS SAST (ESLint + security plugin, TypeScript parser)
 RUN npm install --prefix /opt/eslint --no-audit --no-fund \
       eslint@8.57.1 eslint-plugin-security@1.7.1 @typescript-eslint/parser@8 typescript@5
 COPY eslintrc.json /opt/eslint/eslintrc.json
+
+COPY extract.py run_test.py /opt/jeda/
 
 # Run as non-root
 RUN useradd -m scanner
