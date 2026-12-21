@@ -88,7 +88,10 @@ function parseBandit(raw) {
       ruleId: r.test_id,
       severity: BANDIT_SEV[r.issue_severity] ?? "info",
       confidence: String(r.issue_confidence ?? "medium").toLowerCase(),
-      title: r.test_name,
+      title:
+        r.issue_text.length > 110
+          ? r.issue_text.slice(0, 107) + "..."
+          : r.issue_text,
       message: r.issue_text,
       file: relPath(r.filename),
       line: r.line_number,
