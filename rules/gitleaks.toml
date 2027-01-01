@@ -1,0 +1,4 @@
+title = "JEDA gitleaks config"
+
+[extend]
+useDefault = true

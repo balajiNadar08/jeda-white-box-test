@@ -25,11 +25,21 @@ export const makeScanId = () =>
   "-" +
   crypto.randomBytes(3).toString("hex");
 
+// Bandit rules about hardcoded passwords. Their source line contains the secret,
+// so we never copy it into the report.
+const NO_SNIPPET = new Set(["B105", "B106", "B107"]);
+
 async function attachSnippets(findings, repoDir) {
   const cache = new Map();
   for (const f of findings) {
     f.language = languageOf(f.file);
-    if (f.category === "dependency") continue;
+    // Never copy source lines for dependency or secret findings, or for password rules
+    if (
+      f.category === "dependency" ||
+      f.category === "secret" ||
+      NO_SNIPPET.has(f.ruleId)
+    )
+      continue;
     const abs = path.resolve(repoDir, f.file);
     if (!abs.startsWith(repoDir + path.sep)) continue; // never read outside the repo
     try {
@@ -95,7 +105,8 @@ export async function runScan(
     const toolsRun = [];
     let findings = [];
     for (const tool of TOOLS) {
-      if (!tool.needs.some((l) => languages[l])) {
+      // An empty "needs" list means the tool always runs (e.g. gitleaks)
+      if (tool.needs.length && !tool.needs.some((l) => languages[l])) {
         toolsRun.push({
           tool: tool.name,
           status: "skipped",
@@ -120,6 +131,9 @@ export async function runScan(
         entry.status = "ok";
         entry.count = found.length;
         if (parsed.notes) entry.notes = parsed.notes;
+        // NEW: raw tool output can contain source lines (and so secrets).
+        // Once parsed, we keep only the processed report.
+        await fs.rm(path.join(outDir, tool.outFile), { force: true });
       } catch (e) {
         entry.status = res.killed ? "timeout" : "failed";
         entry.error = (res.stderr || e.message).slice(0, 500);
@@ -208,7 +222,7 @@ export async function runScan(
   }
 }
 
-// ---------------- CLI: node src/scan.js <github-url | local-folder> [--no-tests] ----------------
+// ---------------- CLI: node src/scan.js <github-url | local-folder> [--tests] ----------------
 const isMain =
   process.argv[1] &&
   path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);

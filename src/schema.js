@@ -4,7 +4,7 @@ export const SEVERITIES = ["critical", "high", "medium", "low", "info"];
 
 export function makeFinding(f) {
   const base = {
-    category: "SAST",
+    category: "sast",
     tool: "",
     ruleId: "",
     severity: "info",
@@ -20,7 +20,16 @@ export function makeFinding(f) {
   };
   base.id = crypto
     .createHash("sha1")
-    .update([base.tool, base.ruleId, base.file, base.line, base.pkg ?? "", base.version ?? ""].join("|"))
+    .update(
+      [
+        base.tool,
+        base.ruleId,
+        base.file,
+        base.line,
+        base.pkg ?? "",
+        base.version ?? "",
+      ].join("|"),
+    )
     .digest("hex")
     .slice(0, 12);
   return base;
@@ -45,6 +54,7 @@ const FAMILIES = [
 
 function familyOf(f) {
   if (f.category === "dependency") return null; // SCA findings are never cross-tool merged
+  if (f.category === "secret") return "secret"; // gitleaks + bandit hardcoded-password rules
   const text = `${f.ruleId} ${f.title}`;
   return FAMILIES.find((x) => x.re.test(text))?.family ?? null;
 }
@@ -56,6 +66,8 @@ export function markTestFiles(findings) {
   for (const f of findings) {
     if (TEST_RE.test(f.file.replace(/\\/g, "/"))) {
       f.context = "test";
+      // A leaked credential is still leaked if it sits in a test file, so secrets keep their severity.
+      if (f.category === "secret") continue;
       const i = SEVERITIES.indexOf(f.severity);
       f.severity = SEVERITIES[Math.min(i + 1, SEVERITIES.length - 1)];
     }
@@ -74,15 +86,23 @@ export function groupFindings(findings) {
     }
     const key = `${f.file}:${f.line}:${fam}`;
     const g = groups.get(key);
-    if (!g) {
+    // Secrets only merge across different tools, so two different secrets
+    // found by the same tool on one line are both counted.
+    if (!g || (fam === "secret" && g.tools.includes(f.tool))) {
       const n = { ...f, family: fam, tools: [f.tool], ruleIds: [f.ruleId] };
-      groups.set(key, n);
+      if (!g) groups.set(key, n);
       out.push(n);
     } else {
       if (!g.tools.includes(f.tool)) g.tools.push(f.tool);
       if (!g.ruleIds.includes(f.ruleId)) g.ruleIds.push(f.ruleId);
       if (SEVERITIES.indexOf(f.severity) < SEVERITIES.indexOf(g.severity))
         g.severity = f.severity;
+      if (fam === "secret" && f.tool === "gitleaks") {
+        // gitleaks has the better title and rule name, so it becomes the primary one
+        g.title = f.title;
+        g.message = f.message;
+        g.ruleId = f.ruleId;
+      }
       if (g.tools.length > 1) g.confidence = "high";
     }
   }
