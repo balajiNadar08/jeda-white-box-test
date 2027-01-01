@@ -80,24 +80,29 @@ const SARIF_SEV = {
   none: "info",
 };
 
+// Rules whose message text contains the secret itself (hardcoded passwords/tokens).
+const BANDIT_SECRET_RULES = new Set(["B105", "B106", "B107"]);
+
 function parseBandit(raw) {
   const data = JSON.parse(raw);
-  return (data.results ?? []).map((r) =>
-    makeFinding({
+  return (data.results ?? []).map((r) => {
+    const isSecret = BANDIT_SECRET_RULES.has(r.test_id);
+    const text = isSecret
+      ? "Possible hardcoded password or token. The value is not stored."
+      : r.issue_text;
+    return makeFinding({
       tool: "bandit",
+      category: isSecret ? "secret" : "sast",
       ruleId: r.test_id,
       severity: BANDIT_SEV[r.issue_severity] ?? "info",
       confidence: String(r.issue_confidence ?? "medium").toLowerCase(),
-      title:
-        r.issue_text.length > 110
-          ? r.issue_text.slice(0, 107) + "..."
-          : r.issue_text,
-      message: r.issue_text,
+      title: text.length > 110 ? text.slice(0, 107) + "..." : text,
+      message: text,
       file: relPath(r.filename),
       line: r.line_number,
       cwe: r.issue_cwe?.id ? `CWE-${r.issue_cwe.id}` : null,
-    }),
-  );
+    });
+  });
 }
 
 // Metadata for JEDA's own rules (rules/jeda-basic.yaml). Add new rules here.
@@ -254,6 +259,25 @@ function parseEslint(raw) {
   return { findings, notes };
 }
 
+// Secrets: the report is already redacted by --redact, and we never read Secret/Match anyway.
+function parseGitleaks(raw) {
+  const items = JSON.parse(raw || "[]") ?? [];
+  return items.map((f) =>
+    makeFinding({
+      tool: "gitleaks",
+      category: "secret",
+      ruleId: f.RuleID,
+      severity: "high",
+      confidence: "medium",
+      title: `Possible secret: ${f.Description ?? f.RuleID}`,
+      message: `A value matching the "${f.RuleID}" pattern was found. The value is not stored.`,
+      file: relPath(f.File ?? ""),
+      line: f.StartLine ?? 0,
+      cwe: "CWE-798",
+    }),
+  );
+}
+
 export const TOOLS = [
   {
     name: "bandit",
@@ -320,6 +344,32 @@ export const TOOLS = [
     ],
     outFile: "eslint.json",
     parse: parseEslint,
+  },
+  {
+    name: "gitleaks",
+    needs: [],
+    command: [
+      "gitleaks",
+      "dir",
+      "/src",
+      "-c",
+      "/rules/gitleaks.toml",
+      "-i",
+      "/rules",
+      "--ignore-gitleaks-allow",
+      "--max-target-megabytes",
+      "5",
+      "--report-format",
+      "json",
+      "--report-path",
+      "/out/gitleaks.json",
+      "--redact=100",
+      "--no-banner",
+      "--exit-code",
+      "0",
+    ],
+    outFile: "gitleaks.json",
+    parse: parseGitleaks,
   },
 ];
 
