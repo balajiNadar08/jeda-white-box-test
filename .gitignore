@@ -5,3 +5,7 @@ work/
 .env.*
 *.log
 .DS_Store
+
+target/leaky.py
+
+CUSTOM.md
