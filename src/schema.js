@@ -50,6 +50,7 @@ export function summarize(findings) {
 const FAMILIES = [
   { family: "eval", re: /\beval\b|B307/i },
   { family: "command-exec", re: /B60[2-7]|child-process|child_process/i },
+  { family: "buffer-copy", re: /bufferAccessOutOfBounds|unbounded-copy/i },
 ];
 
 function familyOf(f) {
@@ -74,6 +75,9 @@ export function markTestFiles(findings) {
   }
 }
 
+// When several tools report the same issue, the tool that describes it best supplies the text.
+const PREFERRED_TOOL = { secret: "gitleaks", "buffer-copy": "cppcheck" };
+
 // Merge the same issue reported by several tools into one finding.
 export function groupFindings(findings) {
   const groups = new Map();
@@ -97,11 +101,11 @@ export function groupFindings(findings) {
       if (!g.ruleIds.includes(f.ruleId)) g.ruleIds.push(f.ruleId);
       if (SEVERITIES.indexOf(f.severity) < SEVERITIES.indexOf(g.severity))
         g.severity = f.severity;
-      if (fam === "secret" && f.tool === "gitleaks") {
-        // gitleaks has the better title and rule name, so it becomes the primary one
+      if (PREFERRED_TOOL[fam] === f.tool) {
         g.title = f.title;
         g.message = f.message;
         g.ruleId = f.ruleId;
+        if (f.cwe) g.cwe = f.cwe;
       }
       if (g.tools.length > 1) g.confidence = "high";
     }

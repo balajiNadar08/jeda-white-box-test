@@ -28,7 +28,7 @@ export async function runInSandbox({
   rulesDir,
   outDir,
   command,
-  timeoutMs = 300_000,
+  timeoutMs = 900_000,
 }) {
   const name = `jeda-${crypto.randomBytes(4).toString("hex")}`;
   const args = [
@@ -116,6 +116,26 @@ const JEDA_RULES = {
     sev: "high",
     cwe: "CWE-95",
     title: "Dynamic code execution via eval",
+  },
+    "jeda.c.format-string": {
+    sev: "high",
+    cwe: "CWE-134",
+    title: "Format string from a non-literal argument",
+  },
+  "jeda.c.system-call": {
+    sev: "high",
+    cwe: "CWE-78",
+    title: "OS command run with a non-literal argument",
+  },
+  "jeda.c.gets-use": {
+    sev: "high",
+    cwe: "CWE-242",
+    title: "Use of gets() (always unsafe)",
+  },
+  "jeda.c.unbounded-copy": {
+    sev: "low",
+    cwe: "CWE-120",
+    title: "Copy function with no length limit",
   },
 };
 
@@ -278,6 +298,61 @@ function parseGitleaks(raw) {
   );
 }
 
+// ---------- C/C++: cppcheck ----------
+// Severity mapping is JEDA's judgement: cppcheck "error" covers memory-safety bugs
+// (overflow, null deref, leak, uninitialized use), "warning" is less certain.
+const CPPCHECK_SEV = {
+  error: "high",
+  warning: "medium",
+  portability: "low",
+  performance: "info",
+  style: "info",
+  information: "info",
+};
+const CPPCHECK_TITLES = {
+  bufferAccessOutOfBounds: "Buffer access out of bounds",
+  arrayIndexOutOfBounds: "Array index out of bounds",
+  arrayIndexOutOfBoundsCond: "Array index out of bounds (conditional)",
+  nullPointer: "Null pointer dereference",
+  nullPointerRedundantCheck: "Possible null pointer dereference",
+  memleak: "Memory leak",
+  resourceLeak: "Resource leak",
+  uninitvar: "Use of uninitialized variable",
+  doubleFree: "Double free",
+  deallocuse: "Use after free",
+  invalidPrintfArgType_s: "printf argument type mismatch",
+  wrongPrintfScanfArgNum: "printf/scanf argument count mismatch",
+};
+
+// cppcheck calls these "error", but they are not memory-safety bugs
+const CPPCHECK_SEV_OVERRIDE = { virtualDestructor: "low", uninitvar: "medium" };
+function parseCppcheck(raw) {
+  const findings = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const p = line.split("\t");
+    if (p.length < 6) continue; // not a finding line
+    const [file, ln, sev, id, cwe, ...rest] = p;
+    if (!file || !Number(ln)) continue;
+    const message = rest.join("\t");
+    findings.push(
+      makeFinding({
+        tool: "cppcheck",
+        ruleId: id,
+        severity: CPPCHECK_SEV[sev] ?? "info",
+        confidence: sev === "error" ? "medium" : "low",
+        title:
+          CPPCHECK_TITLES[id] ??
+          (message.length > 110 ? message.slice(0, 107) + "..." : message),
+        message,
+        file: relPath(file),
+        line: Number(ln),
+        cwe: Number(cwe) > 0 ? `CWE-${cwe}` : null,
+      }),
+    );
+  }
+  return findings;
+}
+
 export const TOOLS = [
   {
     name: "bandit",
@@ -299,7 +374,7 @@ export const TOOLS = [
   },
   {
     name: "opengrep",
-    needs: ["python", "javascript", "typescript"],
+    needs: ["python", "javascript", "typescript", "c", "cpp"],
     command: [
       "opengrep",
       "scan",
@@ -370,6 +445,27 @@ export const TOOLS = [
     ],
     outFile: "gitleaks.json",
     parse: parseGitleaks,
+  },
+    {
+    name: "cppcheck",
+    needs: ["c", "cpp"],
+    command: [
+      "cppcheck",
+      "/src",
+      "--enable=warning,portability",
+      "--suppress=missingInclude",
+      "--suppress=missingIncludeSystem",
+      "-i", "/src/node_modules",
+      "-i", "/src/.git",
+      "-i", "/src/vendor",
+      "-i", "/src/build",
+      "-i", "/src/dist",
+      "-q",
+      "--template={file}\\t{line}\\t{severity}\\t{id}\\t{cwe}\\t{message}",
+      "--output-file=/out/cppcheck.txt",
+    ],
+    outFile: "cppcheck.txt",
+    parse: parseCppcheck,
   },
 ];
 

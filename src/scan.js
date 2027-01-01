@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { detectLanguages, languageOf } from "./detect.js";
+import { surveyRepo, languageOf } from "./detect.js";
 import { runInSandbox, TOOLS, runOsv, parseOsv } from "./tools.js";
 import {
   dedupe,
@@ -28,6 +28,17 @@ export const makeScanId = () =>
 // Bandit rules about hardcoded passwords. Their source line contains the secret,
 // so we never copy it into the report.
 const NO_SNIPPET = new Set(["B105", "B106", "B107"]);
+
+// NEW: one sentence about manifests that have no lockfile next to them.
+const lockNote = (missing) =>
+  missing.length
+    ? `No lockfile next to ${missing
+        .slice(0, 5)
+        .map((m) => `${m.manifest} (needs ${m.needs})`)
+        .join(
+          ", ",
+        )}${missing.length > 5 ? `, +${missing.length - 5} more` : ""}; dependencies declared there may not have been checked.`
+    : "";
 
 async function attachSnippets(findings, repoDir) {
   const cache = new Map();
@@ -100,7 +111,9 @@ export async function runScan(
     }
 
     onProgress("Detecting languages");
-    const languages = await detectLanguages(repoDir);
+    // CHANGED: one walk gives languages, unsupported-language counts and missing lockfiles
+    const { languages, unsupported, missingLockfiles } =
+      await surveyRepo(repoDir);
 
     const toolsRun = [];
     let findings = [];
@@ -121,6 +134,7 @@ export async function runScan(
         rulesDir: path.join(ROOT, "rules"),
         outDir,
         command: tool.command,
+        timeoutMs: tool.timeoutMs, // NEW: optional per-tool limit (undefined = default 300 s)
       });
       const entry = { tool: tool.name };
       try {
@@ -128,10 +142,15 @@ export async function runScan(
         const parsed = tool.parse(raw);
         const found = Array.isArray(parsed) ? parsed : parsed.findings;
         findings.push(...found);
-        entry.status = "ok";
+        // CHANGED: a tool killed by its time limit may leave a half-written output file.
+        // Never report that as a normal, complete run.
+        entry.status = res.killed ? "partial" : "ok";
         entry.count = found.length;
-        if (parsed.notes) entry.notes = parsed.notes;
-        // NEW: raw tool output can contain source lines (and so secrets).
+        if (res.killed)
+          entry.notes =
+            "Timed out; results are incomplete (later files were not scanned).";
+        else if (parsed.notes) entry.notes = parsed.notes;
+        // Raw tool output can contain source lines (and so secrets).
         // Once parsed, we keep only the processed report.
         await fs.rm(path.join(outDir, tool.outFile), { force: true });
       } catch (e) {
@@ -147,6 +166,7 @@ export async function runScan(
       onProgress("Running osv-scanner");
       const t0 = Date.now();
       const entry = { tool: "osv-scanner" };
+      const lockMsg = lockNote(missingLockfiles); // NEW
       const res = await runOsv({ repoDir, outDir });
       try {
         const raw = await fs.readFile(path.join(outDir, "osv.json"), "utf8");
@@ -155,6 +175,7 @@ export async function runScan(
         findings.push(...found);
         entry.status = "ok";
         entry.count = found.length;
+        if (lockMsg) entry.notes = lockMsg; // NEW
       } catch (e) {
         let err = "";
         try {
@@ -162,7 +183,9 @@ export async function runScan(
         } catch {}
         if (/no package sources found/i.test(err)) {
           entry.status = "skipped";
-          entry.reason = "no dependency manifests or lockfiles found";
+          entry.reason =
+            "no dependency manifests or lockfiles found" +
+            (lockMsg ? ". " + lockMsg : ""); // CHANGED
         } else {
           entry.status = res.killed ? "timeout" : "failed";
           entry.error = (err || e.message).slice(0, 500);
@@ -202,6 +225,8 @@ export async function runScan(
       scanId,
       source,
       languages,
+      unsupported, // NEW: source files in languages we have no analyzer for, e.g. { php: 5 }
+      missingLockfiles, // NEW: manifests with no lockfile next to them
       toolsRun,
       summary: summarize(findings),
       durationMs: Date.now() - startedAt,
@@ -243,6 +268,8 @@ if (isMain) {
   })
     .then((report) => {
       console.log("\nLanguages:", report.languages);
+      if (Object.keys(report.unsupported).length)
+        console.log("NOT analyzed (no analyzer yet):", report.unsupported);
       console.log("\nTools:");
       console.table(report.toolsRun);
       console.log("Findings:");

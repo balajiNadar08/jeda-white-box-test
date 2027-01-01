@@ -510,6 +510,19 @@
         margin: 4px 0 10px;
         color: var(--mute);
       }
+      /* NEW: coverage warnings in the report header */
+      .head .callout {
+        margin: 12px 0 0;
+      }
+      .callout.warn {
+        border-left-color: var(--med);
+      }
+      .callout.bad {
+        border-left-color: var(--crit);
+      }
+      .callout b {
+        color: var(--text);
+      }
       .foot {
         color: var(--mute);
         font-size: 12px;
@@ -582,6 +595,19 @@
         );
       const GH_RE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+?(\.git)?\/?$/;
       const PAGE = 200;
+      // NEW: display names for languages we detect but cannot analyze yet
+      const LANG_LABEL = {
+        php: "PHP",
+        csharp: "C#",
+        java: "Java",
+        ruby: "Ruby",
+        go: "Go",
+        rust: "Rust",
+        kotlin: "Kotlin",
+        swift: "Swift",
+        scala: "Scala",
+        terraform: "Terraform",
+      };
 
       const cat = (f) => String(f.category || "").toLowerCase();
       const isDep = (f) => cat(f) === "dependency";
@@ -614,9 +640,11 @@
         if (!r.ok) throw new Error(j.error || r.statusText);
         return j;
       }
+      // CHANGED: strip a trailing ".git" from repository names
+      const noGit = (s) => String(s || "").replace(/\.git\/?$/, "");
       const nameOf = (s) =>
         (s.target || "").startsWith("https://github.com/")
-          ? s.target.slice(19)
+          ? noGit(s.target.slice(19))
           : (s.target || "").split(/[\\/]/).pop() || "local";
 
       /* ---------- progress ---------- */
@@ -899,6 +927,33 @@
           .join("");
       }
 
+      // NEW: say plainly what was NOT checked
+      function coverageHtml(r) {
+        const parts = [];
+        const bad = r.toolsRun.filter(
+          (t) => !["ok", "skipped"].includes(t.status),
+        );
+        if (bad.length)
+          parts.push(
+            `<div class="callout bad"><b>Incomplete scan.</b> ${bad
+              .map((t) => `${esc(t.tool)} (${esc(t.status)})`)
+              .join(
+                ", ",
+              )} did not finish normally, so some files may not have been checked.</div>`,
+          );
+        const un = Object.entries(r.unsupported || {});
+        if (un.length) {
+          const total = un.reduce((a, [, n]) => a + n, 0);
+          const list = un
+            .map(([k, n]) => `${n} ${esc(LANG_LABEL[k] || k)}`)
+            .join(", ");
+          parts.push(
+            `<div class="callout warn"><b>Not analyzed:</b> ${total} file${total === 1 ? "" : "s"} in languages JEDA has no analyzer for yet (${list}). The results below say nothing about these files.</div>`,
+          );
+        }
+        return parts.join("");
+      }
+
       /* ---------- page ---------- */
       function heroHtml() {
         return `<div class="hero">
@@ -922,9 +977,10 @@
           .map(([k, v]) => (typeof v === "number" ? `${k} (${v})` : k));
         const src = r.source?.url || r.source?.path || "";
         const total = r.findings.length;
-        const title = src.startsWith("https://github.com/")
-          ? src.slice(19)
-          : src;
+        // CHANGED: no trailing ".git" in the title
+        const title = noGit(
+          src.startsWith("https://github.com/") ? src.slice(19) : src,
+        );
         const link = GH_RE.test(src)
           ? ` <a target="_blank" rel="noopener" href="${esc(src)}" title="Open on GitHub">↗</a>`
           : "";
@@ -946,6 +1002,7 @@
             <div class="dist" aria-hidden="true">${dist}</div>
             <div class="tools">${r.toolsRun.map(toolChip).join("")}</div>
             ${toolNotes(r)}
+            ${coverageHtml(r)}
           </section>
           <div class="cards">${SEV.map(
             (s) =>
@@ -957,7 +1014,7 @@
               return `<button class="tab" role="tab" data-tab="${t.id}">${t.label}<span class="count">${n}</span></button>`;
             }).join("")}</div>
             <div class="controls">
-              <input type="text" id="q" placeholder="Search  ( / )" aria-label="Search findings">
+              <input type="text" id="q" placeholder="Search ( / )" aria-label="Search findings">
               <select id="sort" aria-label="Sort">
                 <option value="severity">Sort: severity</option>
                 <option value="file">Sort: file</option>

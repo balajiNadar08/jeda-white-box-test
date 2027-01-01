@@ -1,0 +1,38 @@
+rules:
+  - id: jeda.c.format-string
+    languages: [c, cpp]
+    severity: ERROR
+    message: printf-style call whose format string is not a literal
+    patterns:
+      - pattern-either:
+          - pattern: printf($FMT)
+          - pattern: fprintf($F, $FMT)
+      - pattern-not: printf("...")
+      - pattern-not: fprintf($F, "...")
+
+  - id: jeda.c.system-call
+    languages: [c, cpp]
+    severity: ERROR
+    message: OS command run with a non-literal argument
+    patterns:
+      - pattern-either:
+          - pattern: system($CMD)
+          - pattern: popen($CMD, $MODE)
+      - pattern-not: system("...")
+      - pattern-not: popen("...", $MODE)
+
+  - id: jeda.c.gets-use
+    languages: [c, cpp]
+    severity: ERROR
+    message: gets() cannot limit input length and is always unsafe
+    pattern: gets($BUF)
+
+  - id: jeda.c.unbounded-copy
+    languages: [c, cpp]
+    severity: WARNING
+    message: Copy function with no length limit; check that the destination is large enough
+    pattern-either:
+      - pattern: strcpy($D, $S)
+      - pattern: strcat($D, $S)
+      - pattern: sprintf($D, $F, ...)
+      - pattern: vsprintf($D, $F, $A)
