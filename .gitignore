@@ -9,3 +9,7 @@ work/
 target/leaky.py
 
 CUSTOM.md
+out/
+work/
+target-c/
+tmp-out/
