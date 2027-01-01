@@ -28,5 +28,12 @@ RUN ARCH=$(dpkg --print-architecture) \
        "https://github.com/google/osv-scanner/releases/latest/download/osv-scanner_linux_${ARCH}" \
     && chmod +x /usr/local/bin/osv-scanner
     
+ARG GITLEAKS_VERSION=8.30.1
+RUN ARCH=$(dpkg --print-architecture) \
+    && case "$ARCH" in amd64) GL=x64 ;; arm64) GL=arm64 ;; *) echo "unsupported arch" && exit 1 ;; esac \
+    && curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${GL}.tar.gz" \
+    | tar -xz -C /usr/local/bin gitleaks \
+    && gitleaks version
+
 USER scanner
 WORKDIR /src
